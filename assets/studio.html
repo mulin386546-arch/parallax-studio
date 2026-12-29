@@ -1,0 +1,138 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>视差演示设计师</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151517;color:#f2eee9;font:14px/1.5 system-ui,sans-serif}header,nav,footer{display:flex;align-items:center;gap:9px;padding:12px 16px;flex-wrap:wrap}header{border-bottom:1px solid #343437}b{letter-spacing:1px;margin-right:auto}button,input,textarea,select{font:inherit;color:inherit;border:1px solid #414146;background:#252528;border-radius:7px;padding:7px 11px}button,select{cursor:pointer}button:hover,button.on{border-color:#ffc193;color:#ffc193}button:disabled{opacity:.45}#ok,#save{background:#ffad72;color:#24170b;font-weight:600}main{display:grid;grid-template-columns:minmax(0,1fr) 274px}aside{background:#1d1d20;height:calc(100dvh - 66px);overflow:auto;padding:14px}iframe{width:100%;aspect-ratio:16/9;border:none;background:#111;display:block}section{min-width:0;align-self:center}label{font-size:12px;color:#c7c4c0;display:block;margin-bottom:11px}label>*{display:block;width:100%;margin-top:4px;color:white}textarea{resize:vertical}input[type=range]{accent-color:#ffad72;padding:0}small,footer{color:#bbb7b1;font-size:12px}summary{cursor:pointer;margin:12px 0;color:#ffbf90}nav button{font-size:12px;padding:5px 8px}body.play main{display:block}body.play aside,body.play nav,body.play footer,.play .edit,body:not(.play) .show{display:none}body.play iframe{height:calc(100dvh - 66px)}@media(max-width:850px){main{display:block}aside{height:auto}header button{font-size:12px}nav{gap:4px}}
+</style>
+<header><b id="name"></b><button class="edit" id="undo">撤销</button><button class="edit" id="redo">重做</button><button class="edit" id="lock">锁定本页</button><button class="edit" id="draft">保存审稿版</button><button class="edit" id="ok">确认全部页面，生成视差演示</button><button class="show" id="back">返回编辑</button><button class="show" id="save">导出放映 HTML</button></header>
+<main><section><nav></nav><iframe title="演示画布" allowfullscreen></iframe><footer>点画面中的标题、正文直接编辑，点空白处生效。其余字段在右侧调整。关闭窗口前请保存审稿版。</footer></section><aside></aside></main>
+<script id="data" type="application/json">__DATA__</script><script>
+const pristine='<!DOCTYPE html>'+document.documentElement.outerHTML
+const BASE=__BASE__, $=s=>document.querySelector(s),frame=$('iframe'),panel=$('aside'),nav=$('nav')
+let D=JSON.parse($('#data').textContent),i=0,t=0,open=1,playing=false,stack=[],redo=[],ready=false
+const keys=['hero','overview','insights','process','details','result','review','end'], ids=['封面','概览','洞察','结构','细节','成果','复盘','结尾']
+const pack=x=>JSON.stringify(x).replace(/</g,'\\u003c')
+D.studio??={};D.studio.positions??={};D.studio.locks??={};D.studio.split??=!!(D.product.exploded||D.product.layers?.length||D.product.parts?.some(x=>x.out)||D.product.split)
+const cfg=()=>D.studio,locked=()=>cfg().locks[i]
+function save(){stack.push([structuredClone(D),i,t]);if(stack.length>20)stack.shift();redo=[]}
+function historyGo(src,dst){if(!src.length)return;dst.push([D,i,t]);[D,i,t]=src.pop();cfg().verified=false;render()}
+function el(tag,host,txt){const a=document.createElement(tag);a.textContent=txt||'';host.append(a);return a}
+function btn(host,txt,fn){const a=el('button',host,txt);a.onclick=fn;return a}
+function output(proof){return BASE.replace('__STORY_PAYLOAD__',()=>pack({...D,_proof:proof?{i,open}:null}))}
+function download(html,suffix){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));a.download=D.name+suffix+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+function render(){
+ ready=false;document.body.classList.toggle('play',playing)
+ $('#name').textContent=D.name+(playing?'  /  放映':'  /  审稿')
+ frame.onload=()=>{ready=true;if(!playing)apply();else frame.focus()}
+ frame.srcdoc=output(!playing)
+ if(!playing)controls()
+}
+function apply(){
+ const w=frame.contentWindow;if(!w.studioShow)return
+ w.pickPhoto?.(null);w.studioShow(i,t)
+ const pg=w.document.querySelectorAll('.page')[i],a=D[keys[i]]
+ w.document.querySelectorAll('[data-feature]').forEach((b,j)=>b.onclick=()=>{t=j;apply()})
+ function bind(node,obj,k){
+ if(!node||obj[k]==null)return
+ node.innerText=String(obj[k]);node.contentEditable=locked()?'false':'plaintext-only'
+ node.onblur=()=>{let v=node.innerText.trim();if(!v||locked()){node.innerText=obj[k];return}
+ if(v!==String(obj[k])){save();obj[k]=v;controls()}}
+ }
+ bind(pg.querySelector('h1,h2'),a,'title');bind(pg.querySelector('.kicker'),a,'kicker');bind(pg.querySelector('.intro'),a,'body')
+ if(i===4){bind(pg.querySelector('h3'),a.items[t],'title');bind(pg.querySelector('#detail p'),a.items[t],'body')}
+ if(i===3)pg.querySelectorAll('.quarters>div').forEach((r,j)=>[...r.children].forEach((n,k)=>bind(n,a.steps[j],k)))
+ if(i===6)pg.querySelectorAll('.lessons h3').forEach((n,j)=>{bind(n,a.items[j],0);bind(n.nextElementSibling,a.items[j],1)})
+}
+function passesAlpha(img){
+ const w=img.naturalWidth,h=img.naturalHeight
+ if(Math.min(w,h)<8||w*h>25000000)return false
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ const ctx=c.getContext('2d');ctx.drawImage(img,0,0)
+ const d=ctx.getImageData(0,0,w,h).data
+ let blank=0,edge=0,solid=0
+ for(let y=0,i=3;y<h;y++)for(let x=0;x<w;x++,i+=4){
+   const a=d[i];if(!a)blank++;if(a>100)solid++
+   if(a>16&&(!x||!y||x===w-1||y===h-1))edge++
+ }
+ return blank>=w*h*.04&&solid>=w*h*.001&&edge<=.02*(w+h)
+}
+function controls(){
+ const scroll=panel.scrollTop;nav.replaceChildren();panel.replaceChildren()
+ keys.forEach((k,j)=>{const b=btn(nav,(j+1)+' '+(D[k].nav||ids[j]),()=>{i=j;t=0;panel.scrollTop=0;controls();if(ready)apply()});b.className=j===i?'on':''})
+ $('#lock').textContent=locked()?'解除锁定':'锁定本页'
+ $('#undo').disabled=!stack.length;$('#redo').disabled=!redo.length
+ const u=D.product,ref=D.files[u.reference||u.image]
+ const card=el('section',panel)
+ card.style.cssText='padding:12px;background:#ffffff09;border:1px solid #ffffff20;border-radius:10px;margin:10px 0'
+ el('b',card,'外观核对 · '+cfg().medium)
+ if(ref){
+   const a=el('img',card);a.src=ref;a.alt='产品基准图'
+   a.style.cssText='display:block;background:#eee;border-radius:6px;width:100%;max-height:142px;object-fit:contain;margin:10px 0'
+   if(!u.parts&&!u.glb){
+     const options=[...new Set([u.image,...(u.views||[]),...D.details.items.map(x=>x.image)].filter(Boolean))]
+     for(const [j,key] of options.entries())btn(card,j?'视图 '+j:'主图',()=>{i=0;t=0;controls();apply();frame.contentWindow.pickPhoto?.(key)})
+   }
+ }
+ el('small',card,'核对形状、材质、按键与各角度。换图后请重新确认。')
+ const verify=btn(card,cfg().verified?'✓ 已确认外观':'确认产品外观',()=>{cfg().verified=!cfg().verified;controls()})
+ verify.id='verify';$('#ok').disabled=!cfg().verified
+ const group=el('label',panel,'整体视觉 · 影响所有页'),sty=el('select',group)
+ for(const name of ['精密科技','银灰工业','未来运动','暖调家居','暗金轻奢','自然材料'])el('option',sty,name)
+ sty.selectedIndex=cfg().style||0;sty.disabled=!!locked()
+ sty.onchange=()=>{save();cfg().style=sty.selectedIndex;D.accent=['#ff742f','#b4c9de','#547aff','#ffa259','#dbac66','#80c791'][sty.selectedIndex];render()}
+ const a=D[keys[i]],p=cfg().positions[i]??={x:0,y:0,zoom:1}
+ function field(label,obj,k,type='text',range=[],host=panel){
+ const l=el('label',host,label),n=el(type==='area'?'textarea':'input',l)
+ if(type==='range')[n.min,n.max,n.step]=range
+ if(type!=='area')n.type=type
+ n.value=obj[k]??'';n.disabled=!!locked()
+ if(type==='range')n.oninput=()=>{if(!ready)return;const w=frame.contentWindow;w.updateStudio?.(i,k,+n.value,open)}
+ n.onchange=()=>{if(!n.value.trim()||typeof obj[k]==='number'&&!Number.isFinite(+n.value)){n.value=obj[k];return}save();obj[k]=typeof obj[k]==='number'&&Number.isFinite(+n.value)?+n.value:n.value;render()}
+ }
+ if(i===3){
+ const l=el('label',panel,'拆解演示'),sel=el('select',l)
+ const available=!!(D.product.motion||D.product.exploded||D.product.layers?.length||D.product.parts?.some(x=>x.out)||Object.keys(D.product.split||{}).length)
+ for(const s of ['仅展示外观','展示结构'])el('option',sel,s)
+ sel.selectedIndex=+!!cfg().split;sel.disabled=!!locked()||!available
+ if(!available)el('small',panel,'需要拆解时，请在豆包中选择上传结构图、描述分层、AI 概念推演或混合补全。')
+ sel.onchange=()=>{save();cfg().split=!!sel.selectedIndex;render()}
+ if(cfg().split){
+ const l=el('label',panel,'检查合拢与展开'),r=el('input',l);r.type='range';r.min=0;r.max=1;r.step=.01;r.value=open;r.oninput=()=>{open=+r.value;frame.contentWindow.updateStudio?.(i,'open',0,open)}
+ cfg().gap??=1
+ if(D.product.parts||D.product.split||D.product.layers?.length)field(D.product.layers?.length?'分层移动距离':'部件间距',cfg(),'gap','range',[.45,1.35,.01])
+ el('small',panel,D.studio.source||'请核对分件与展示顺序')
+ }
+ }
+ if(i!==5){field('产品水平位置',p,'x','range',[-.35,.35,.005]);field('产品垂直位置',p,'y','range',[-.32,.32,.005]);field('产品大小',p,'zoom','range',[.45,1.55,.01])}
+ D.accent??='#ff742f';field('全局光色',D,'accent','color')
+ cfg().tempo??=1;field('翻页时长倍率',cfg(),'tempo','range',[.6,2,.1])
+ const tags={title:'标题',kicker:'眉题',body:'正文',caption:'图注',label:'标签',value:'数值',unit:'单位',note:'注释',action:'开场提示',nav:'章节名'}
+ function visit(o,prefix=''){for(const k of Object.keys(o)){
+ if(['image','turn','size','isolate','zoom','en'].includes(k))continue
+ const v=o[k],name=tags[k]||(/^\d+$/.test(k)?+k+1:({facts:'指标',rows:'对照',legend:'图例',items:'项目',steps:'阶段'}[k]||k))
+ if(v&&typeof v==='object')visit(v,prefix+name+' ')
+ else if(['string','number'].includes(typeof v))field(prefix+name,o,k,String(v).length>14||String(v).includes('\n')?'area':'text')
+ }}
+ visit(a)
+ if(i===3&&cfg().split){
+ const parts=el('details',panel);el('summary',parts,'微调分件')
+ const list=D.product.parts||D.product.layers||[]
+ list.forEach((part,n)=>{const key=part.group||part.image||'部件 '+(n+1)
+ if(part.out)part.out.forEach((v,k)=>field(key+' · '+'XYZ'[k],part.out,k,'text',[],parts))
+ if(part.image)for(const k of ['dx','dy']){part[k]??=0;field(key+' · '+k,part,k,'text',[],parts)}
+ })
+ }
+ const replace=el('details',panel);el('summary',replace,'替换素材 · 仅透明 PNG')
+ for(const [file,v] of Object.entries(D.files||{}))if(v.startsWith('data:image/')&&file!==D.product.reference){
+ const l=el('label',replace,file+' · 全局替换'),n=el('input',l);n.type='file';n.disabled=!!locked();n.accept='image/png'
+ n.onchange=()=>{if(!n.files[0])return;if(n.files[0].type!=='image/png'){alert('请上传透明 PNG');return}const r=new FileReader;r.onload=()=>{if(/^data:image\/(webp|png|jpeg);/.test(r.result)){const probe=new Image();probe.onload=()=>{if(!passesAlpha(probe)){n.value='';alert('图片未通过透明背景检查，已保留原图。请先抠图并留透明边距。');return}save();cfg().verified=false;D.files[file]=r.result;render()};probe.onerror=()=>alert('无法读取图片，已保留原图');probe.src=r.result}};r.readAsDataURL(n.files[0])}
+ }
+ panel.scrollTop=scroll
+}
+$('#undo').onclick=()=>historyGo(stack,redo)
+$('#redo').onclick=()=>historyGo(redo,stack)
+$('#lock').onclick=()=>{save();cfg().locks[i]=!locked();controls();apply()}
+$('#ok').onclick=()=>{if(!cfg().verified)return;playing=true;render()}
+$('#back').onclick=()=>{playing=false;render()}
+$('#save').onclick=()=>download(output(false),' · 放映')
+$('#draft').onclick=()=>download(pristine.replace(/(<script id="data"[^>]*>)[\s\S]*?(?=<\/script>)/,(_,a)=>a+pack(D)),' · 审稿')
+render()
+</script></html>
